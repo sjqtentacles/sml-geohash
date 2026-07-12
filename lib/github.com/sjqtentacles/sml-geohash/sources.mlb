@@ -1,0 +1,6 @@
+(* Source files for the sml-geohash library, in dependency order. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+geohash.sig
+geohash.sml
