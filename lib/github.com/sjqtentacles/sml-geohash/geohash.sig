@@ -31,7 +31,11 @@ sig
      (5*precision bits of interleaved bisection) for the given coordinate.
      `lat` and `lon` are silently clamped into [-90,90] / [-180,180] before
      bisection (so e.g. lon = 180.0 behaves like lon = -180.0, the same
-     point on the antimeridian). precision <= 0 returns "". *)
+     point on the antimeridian). precision <= 0 returns "".
+     Raises Domain if a coordinate is NaN (and precision > 0). A `real`
+     carries about 20 characters: beyond that the bisection range is narrower
+     than the spacing of reals and further characters say nothing about the
+     point. *)
   val encode : {lat : real, lon : real} -> int -> string
 
   (* decode s: the CENTER of the bounding box that geohash `s` represents,
@@ -40,18 +44,23 @@ sig
      contains a character outside the geohash base32 alphabet. *)
   val decode : string -> {lat : real, lon : real} option
 
-  (* neighbors s: the 8 geohashes of the same length (== String.size s)
-     adjacent to `s`'s cell, computed the way most geohash libraries do it:
-     take `s`'s bounding-box width/height as the cell size, step the CENTER
-     of `s` by one cell size in each compass direction (longitude wraps at
-     the +-180 antimeridian; latitude clamps, does not wrap, at the poles),
-     and re-encode each stepped point at the same precision. This is a
-     real-arithmetic convenience, not a normative part of the Geohash
-     scheme (Wikipedia documents the encode/decode algorithm but not a
-     canonical neighbor algorithm); it can disagree by one cell with a
-     bit-manipulation-based neighbor implementation exactly on a cell
-     boundary due to floating-point rounding. Raises Fail if `s` is not a
-     valid geohash (i.e. if `decode s` would return NONE). *)
+  (* neighbor s dir: the geohash of the same length whose cell touches `s`'s
+     cell in direction `dir`. Longitude wraps at the +-180 antimeridian; NONE
+     if the step would pass a pole. Computed on the cell's integer row and
+     column, so it is exact at every length. Raises Fail if `s` is not a valid
+     geohash (i.e. if `decode s` would return NONE). *)
+  datatype direction = N | NE | E | SE | S | SW | W | NW
+  val neighbor : string -> direction -> string option
+
+  (* neighborList s: the neighbors that exist, clockwise from north: 8 of them,
+     or 5 for a cell in the row next to a pole. Raises Fail as `neighbor`. *)
+  val neighborList : string -> string list
+
+  (* neighbors s: all 8 directions as a record. The record cannot express a
+     missing neighbor, so next to a pole latitude clamps: a step past the pole
+     stays in the same row, which makes `n` (or `s`) the cell `s` itself and
+     the two diagonals equal to `e` and `w`. Use `neighbor` or `neighborList`
+     where that matters. Raises Fail as `neighbor`. *)
   val neighbors : string ->
     {n : string, s : string, e : string, w : string,
      ne : string, nw : string, se : string, sw : string}

@@ -164,6 +164,58 @@ struct
       val () = section "neighbors: raises on invalid geohash"
       val () = checkRaises "empty string" (fn () => G.neighbors "")
       val () = checkRaises "invalid character 'a'" (fn () => G.neighbors "abc12")
+
+      val () = section "neighbors: cells next to a pole"
+      fun opt NONE = "NONE" | opt (SOME s) = s
+      val dirs = [G.N, G.NE, G.E, G.SE, G.S, G.SW, G.W, G.NW]
+      fun ring s = List.map (opt o G.neighbor s) dirs
+      val () = checkStringList "\"u\" has nothing to the north"
+                 (["NONE", "NONE", "v", "t", "s", "e", "g", "NONE"], ring "u")
+      val () = checkStringList "\"0\" has nothing to the south, wraps west"
+                 (["2", "3", "1", "NONE", "NONE", "NONE", "p", "r"], ring "0")
+      val () = checkStringList "neighborList \"u\"" (["v", "t", "s", "e", "g"], G.neighborList "u")
+      val () = checkString "neighbor \"upbpb\" N" ("NONE", opt (G.neighbor "upbpb" G.N))
+      val () = checkString "record form still clamps" ("u", #n (G.neighbors "u"))
+      val () = checkRaises "neighbor: invalid" (fn () => G.neighbor "abc12" G.N)
+      val () = checkRaises "neighborList: empty" (fn () => G.neighborList "")
+
+      (* Every 2-character cell: 64 of the 1024 touch a pole and have 5
+         neighbors, the rest have 8; all distinct, never the cell itself, and
+         each one's opposite neighbor is the cell again. *)
+      val digits = List.map str (String.explode "0123456789bcdefghjkmnpqrstuvwxyz")
+      val cells = List.concat (List.map (fn a => List.map (fn b => a ^ b) digits) digits)
+      fun distinct [] = true
+        | distinct (x :: xs) = not (List.exists (fn y => y = x) xs) andalso distinct xs
+      val () = check "all neighbor lists are distinct cells"
+                 (List.all (fn c => distinct (c :: G.neighborList c)) cells)
+      val () = checkInt "cells with 5 neighbors"
+                 (64, List.length (List.filter (fn c => List.length (G.neighborList c) = 5) cells))
+      val () = checkInt "cells with 8 neighbors"
+                 (960, List.length (List.filter (fn c => List.length (G.neighborList c) = 8) cells))
+      fun returns (d, back) c =
+        case G.neighbor c d of NONE => true | SOME c' => G.neighbor c' back = SOME c
+      val () = check "opposite steps cancel"
+                 (List.all (fn p => List.all (returns p) cells)
+                    [(G.N, G.S), (G.NE, G.SW), (G.E, G.W), (G.SE, G.NW)])
+
+      val () = section "neighbors: hashes longer than a real can resolve"
+      val long = G.encode eiffel 22
+      val lnb = G.neighbors long
+      val lring = [#n lnb, #ne lnb, #e lnb, #se lnb, #s lnb, #sw lnb, #w lnb, #nw lnb]
+      val () = check "22 characters: 8 distinct neighbors" (distinct (long :: lring))
+      val () = check "22 characters: same length" (List.all (fn h => size h = 22) lring)
+      val () = checkString "east then west returns" (long, #w (G.neighbors (#e lnb)))
+
+      val () = section "encode: NaN and infinities"
+      val nan = 0.0 / 0.0
+      fun domain f = (ignore (f ()); false) handle Domain => true | _ => false
+      val () = check "NaN latitude raises Domain"
+                 (domain (fn () => G.encode {lat = nan, lon = 2.2945} 5))
+      val () = check "NaN longitude raises Domain"
+                 (domain (fn () => G.encode {lat = 48.8584, lon = nan} 5))
+      val () = checkString "infinities clamp"
+                 (G.encode {lat = 90.0, lon = ~180.0} 5,
+                  G.encode {lat = Real.posInf, lon = Real.negInf} 5)
     in
       Harness.run ()
     end
