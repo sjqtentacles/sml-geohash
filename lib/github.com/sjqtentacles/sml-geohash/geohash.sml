@@ -27,6 +27,7 @@ struct
 
   fun encode {lat, lon} precision =
     if precision <= 0 then ""
+    else if Real.isNan lat orelse Real.isNan lon then raise Domain
     else
       let
         val lat = clampLat lat
@@ -80,8 +81,7 @@ struct
       find 0
     end
 
-  (* Internal: decode to the full bounding box, not just its center; used
-     by both `decode` and `neighbors`. *)
+  (* Internal: decode to the full bounding box, not just its center. *)
   fun decodeBox s =
     if String.size s = 0 then NONE
     else
@@ -136,39 +136,88 @@ struct
 
   (* ---- neighbors ---- *)
 
-  (* Normalize a longitude into [-180,180). *)
-  fun wrapLon lon =
+  datatype direction = N | NE | E | SE | S | SW | W | NW
+
+  (* A cell is a column (its longitude bits) and a row (its latitude bits) of
+     the grid at its precision. Working on these integers keeps neighbors exact
+     at every length, where stepping a `real` center would run out of bits. *)
+  type grid = { col : IntInf.int, row : IntInf.int
+              , cols : IntInf.int, rows : IntInf.int }
+
+  fun toGrid name s : grid =
     let
-      val shifted = lon + 180.0
-      val m = Real.rem (shifted, 360.0)
-      val m' = if m < 0.0 then m + 360.0 else m
+      fun bit (b, (isLon, {col, row, cols, rows})) =
+        (not isLon,
+         if isLon then {col = 2 * col + b, row = row, cols = 2 * cols, rows = rows}
+         else {col = col, row = 2 * row + b, cols = cols, rows = 2 * rows})
+      fun char (c, st) =
+        case digitValue c of
+          NONE => raise Fail (name ^ ": invalid geohash")
+        | SOME v =>
+            List.foldl (fn (d, st) => bit (IntInf.fromInt (v div d mod 2), st)) st
+              [16, 8, 4, 2, 1]
     in
-      m' - 180.0
+      if s = "" then raise Fail (name ^ ": invalid geohash")
+      else #2 (List.foldl char (true, {col = 0, row = 0, cols = 1, rows = 1})
+                 (String.explode s))
+    end
+
+  (* The geohash of `precision` characters at (col, row), built from the last
+     character back. The last bit is a longitude bit iff 5*precision is odd. *)
+  fun fromGrid precision (col, row) =
+    let
+      fun digit (0, _, isLon, col, row, v) = (v, isLon, col, row)
+        | digit (k, weight, isLon, col, row, v) =
+            let
+              val src = if isLon then col else row
+              val v' = v + weight * IntInf.toInt (src mod 2)
+            in
+              if isLon then digit (k - 1, 2 * weight, false, col div 2, row, v')
+              else digit (k - 1, 2 * weight, true, col, row div 2, v')
+            end
+      fun go (0, _, _, _, acc) = String.implode acc
+        | go (k, isLon, col, row, acc) =
+            let val (v, isLon', col', row') = digit (5, 1, isLon, col, row, 0)
+            in go (k - 1, isLon', col', row', String.sub (alphabet, v) :: acc) end
+    in
+      go (precision, precision mod 2 = 1, col, row, [])
+    end
+
+  (* One step in each axis: longitude wraps at the antimeridian; NONE past a
+     pole. *)
+  fun stepGrid ({col, row, cols, rows} : grid) (dCol, dRow) =
+    let val row' = row + dRow
+    in if row' < 0 orelse row' >= rows then NONE
+       else SOME ((col + dCol) mod cols, row')
+    end
+
+  fun offset d : IntInf.int * IntInf.int =
+    case d of
+      N => (0, 1) | NE => (1, 1) | E => (1, 0) | SE => (1, ~1)
+    | S => (0, ~1) | SW => (~1, ~1) | W => (~1, 0) | NW => (~1, 1)
+
+  fun neighbor s d =
+    Option.map (fromGrid (String.size s))
+      (stepGrid (toGrid "Geohash.neighbor" s) (offset d))
+
+  fun neighborList s =
+    let val g = toGrid "Geohash.neighborList" s
+    in List.map (fromGrid (String.size s))
+         (List.mapPartial (stepGrid g o offset) [N, NE, E, SE, S, SW, W, NW])
     end
 
   fun neighbors s =
-    case decodeBox s of
-      NONE => raise Fail "Geohash.neighbors: invalid geohash"
-    | SOME (_, latLo, latHi, lonLo, lonHi) =>
-        let
-          val precision = String.size s
-          val height = latHi - latLo
-          val width = lonHi - lonLo
-          val clat = (latLo + latHi) / 2.0
-          val clon = (lonLo + lonHi) / 2.0
-          val nLat = clampLat (clat + height)
-          val sLat = clampLat (clat - height)
-          val eLon = wrapLon (clon + width)
-          val wLon = wrapLon (clon - width)
-          fun enc lat lon = encode {lat = lat, lon = lon} precision
-        in
-          { n  = enc nLat clon,
-            s  = enc sLat clon,
-            e  = enc clat eLon,
-            w  = enc clat wLon,
-            ne = enc nLat eLon,
-            nw = enc nLat wLon,
-            se = enc sLat eLon,
-            sw = enc sLat wLon }
-        end
+    let
+      val g = toGrid "Geohash.neighbors" s
+      (* past a pole, stay in the same row *)
+      fun at (dCol, dRow) =
+        fromGrid (String.size s)
+          (case stepGrid g (dCol, dRow) of
+             SOME cell => cell
+           | NONE => valOf (stepGrid g (dCol, 0)))
+      val at = at o offset
+    in
+      { n = at N, s = at S, e = at E, w = at W,
+        ne = at NE, nw = at NW, se = at SE, sw = at SW }
+    end
 end

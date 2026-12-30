@@ -26,16 +26,23 @@ signature GEOHASH =
 sig
   (* precision base32 characters (5*precision interleaved bisection bits)
      for {lat,lon}. lat/lon are clamped into range first. precision<=0
-     returns "". *)
+     returns "". Raises Domain on NaN. *)
   val encode : {lat : real, lon : real} -> int -> string
 
   (* The CENTER of the bounding box geohash `s` represents. NONE if `s` is
      empty or has a character outside the geohash alphabet. *)
   val decode : string -> {lat : real, lon : real} option
 
-  (* The 8 same-length geohashes adjacent to `s`'s cell (center +/- one
-     cell size per direction, longitude wraps at the antimeridian, latitude
-     clamps at the poles). Raises Fail if `s` is not a valid geohash. *)
+  (* The same-length geohash next to `s`'s cell; longitude wraps at the
+     antimeridian, NONE past a pole. Raises Fail on an invalid geohash. *)
+  datatype direction = N | NE | E | SE | S | SW | W | NW
+  val neighbor : string -> direction -> string option
+
+  (* The neighbors that exist, clockwise from north: 8, or 5 next to a pole. *)
+  val neighborList : string -> string list
+
+  (* All 8 as a record. Next to a pole latitude clamps, so there `n` (or `s`)
+     is the input cell itself. Raises Fail on an invalid geohash. *)
   val neighbors : string ->
     {n : string, s : string, e : string, w : string,
      ne : string, nw : string, se : string, sw : string}
@@ -108,14 +115,14 @@ examples/
   demo.sml       "ezs42" + Eiffel Tower + neighbors walkthrough
 test/
   harness.sml    shared assertion harness
-  test.sml       Wikipedia "ezs42" vectors + round trips + neighbors (57 checks)
+  test.sml       Wikipedia "ezs42" vectors + round trips + neighbors (74 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-57 deterministic checks. The primary vector is
+74 deterministic checks. The primary vector is
 [Wikipedia's own worked example](https://en.wikipedia.org/wiki/Geohash#Algorithm_and_example),
 `decode "ezs42"`: the article gives a full bit-by-bit bisection table for
 both the longitude and latitude streams, ending in the documented bounding
